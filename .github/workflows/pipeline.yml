@@ -1,50 +1,77 @@
 name: Pipeline DevOps CI-CD
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
+
   integration-continue:
     runs-on: ubuntu-latest
+
     steps:
+
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
       - name: Installation
         run: pip install -r requirements.txt
+
       - name: Qualite du code
         run: ruff check .
+
       - name: Tests
         run: pytest -v
+
   livraison-continue:
     needs: integration-continue
     runs-on: ubuntu-latest
+
     permissions:
       contents: read
       packages: write
+
     steps:
+
       - uses: actions/checkout@v4
+
       - name: Nom de image
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
       - name: Construction Docker
         run: docker build -t "$IMAGE:latest" .
+
       - name: Demarrage
         run: docker run -d --name application -p 5000:5000 "$IMAGE:latest"
+
       - name: Verification
-        run: curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://localhost:5000/health
+        run: |
+          sleep 10
+          curl --fail --retry 10 --retry-all-errors --retry-delay 3 --max-time 10 http://localhost:5000/health
+
+      - name: Diagnostic Docker
+        if: failure()
+        run: docker logs application
+
       - name: Nettoyage
         if: always()
         run: docker rm -f application || true
+
       - name: Connexion GHCR
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
       - name: Publication
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: docker push "$IMAGE:latest"
